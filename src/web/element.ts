@@ -6,11 +6,22 @@
 //   <pixel-melter></pixel-melter>
 //
 // Attributes:
+//   src="/images/foo.jpg"             a picture to open; loaded on connect and whenever it
+//                                     changes (fetched with CORS, so it can't taint the canvas)
+//   randomize                         pick random settings, sure to visibly melt, each time a
+//                                     picture opens (also: element.randomize(), or "shuffle")
+//   autoplay                          start playing as soon as a picture opens (not when the
+//                                     visitor prefers reduced motion)
 //   theme="light" | "dark" | "auto"   colours (default light; auto follows the OS)
-//   max-size="1600"                   longest side images are scaled to, in pixels
+//   max-size="1600"                   longest side pictures are scaled to, in pixels
 //
-// Colours can be changed from the page with CSS variables on the element:
-//   pixel-melter { --pm-accent: #c33; --pm-bg: transparent; --pm-font: Georgia, serif; }
+// Styling from the page. CSS variables on the element:
+//   --pm-font, --pm-font-size (15px), --pm-bg, --pm-surface, --pm-fg, --pm-muted, --pm-line,
+//   --pm-accent, --pm-accent-fg, --pm-control (sliders/checkboxes; defaults to --pm-accent),
+//   --pm-radius (frame, buttons, inputs), --pm-shadow, --pm-bar-shadow, --pm-thumb-radius
+// and parts, for pixel-melter::part(name):
+//   frame, stage, picture, actions, status, panel, heading, button, button-primary, range,
+//   select, link
 import css from './style.css?inline';
 import {
   compileFilter,
@@ -87,77 +98,81 @@ const ICONS = {
   play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>',
   pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>',
   undo: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.5 8c-2.65 0-5.05 1-6.9 2.6L2 7v9h9l-3.62-3.62A7.95 7.95 0 0 1 20.1 16l2.37-.78A10.5 10.5 0 0 0 12.5 8z"/></svg>',
+  dice: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm2.5 3a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm9 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM12 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM7.5 15a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm9 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"/></svg>',
   reset: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4z"/></svg>',
 };
 
 const TEMPLATE = `
-<div class="pm">
-  <div class="stage" tabindex="0" aria-label="Image. Drop or paste a picture here.">
-    <canvas class="view" hidden></canvas>
+<div class="pm" part="frame">
+  <div class="stage" part="stage" tabindex="0" aria-label="Image. Drop or paste a picture here.">
+    <canvas class="view" part="picture" hidden></canvas>
     <div class="empty">
       <div class="empty-icon">${ICONS.drop}</div>
       <p class="empty-title">Drop a picture here</p>
       <p class="empty-sub">or paste one, or</p>
       <div class="row center">
-        <button type="button" class="btn primary" data-act="open">Choose picture</button>
-        <button type="button" class="btn" data-act="sample">Try a sample</button>
+        <button type="button" part="button button-primary" class="btn primary" data-act="open">Choose picture</button>
+        <button type="button" part="button" class="btn" data-act="sample">Try a sample</button>
       </div>
     </div>
     <div class="dropping" hidden>Drop to open</div>
     <div class="badge" hidden></div>
   </div>
 
-  <div class="actions">
-    <button type="button" class="btn primary grow" data-act="melt" data-needs-image title="Melt once (M)">
+  <div class="actions" part="actions">
+    <button type="button" part="button button-primary" class="btn primary grow" data-act="melt" data-needs-image title="Melt once (M)">
       ${ICONS.drop}<span>Melt</span>
     </button>
-    <button type="button" class="btn grow" data-act="play" data-needs-image aria-pressed="false" title="Keep melting (P)">
+    <button type="button" part="button" class="btn grow" data-act="play" data-needs-image aria-pressed="false" title="Keep melting (P)">
       <span class="ico-play">${ICONS.play}</span><span class="ico-pause">${ICONS.pause}</span><span class="play-label">Play</span>
     </button>
-    <button type="button" class="btn square" data-act="undo" data-needs-image title="Undo (Z)" aria-label="Undo">${ICONS.undo}</button>
-    <button type="button" class="btn square" data-act="reset" data-needs-image title="Back to the original" aria-label="Back to the original">${ICONS.reset}</button>
-    <p class="status" role="status" aria-live="polite"></p>
+    <button type="button" part="button" class="btn square" data-act="undo" data-needs-image title="Undo (Z)" aria-label="Undo">${ICONS.undo}</button>
+    <button type="button" part="button" class="btn square" data-act="reset" data-needs-image title="Back to the original" aria-label="Back to the original">${ICONS.reset}</button>
+    <p class="status" part="status" role="status" aria-live="polite"></p>
   </div>
 
-  <div class="panel">
+  <div class="panel" part="panel">
     <section>
+      <button type="button" part="button" class="btn wide shuffle" data-act="shuffle" title="Random drip and filter settings">
+        ${ICONS.dice}<span>Shuffle settings</span>
+      </button>
       <div class="ranges" data-group="drip"></div>
-      <label class="single">
+      <label class="single" part="range">
         <span class="range-head"><span>Speed</span><output data-out="fps"></output></span>
         <input type="range" data-opt="fps" min="2" max="30" step="1" value="12">
       </label>
     </section>
 
     <section>
-      <h3>Which pixels melt <button type="button" class="link" data-act="filters-reset">reset</button></h3>
+      <h3 part="heading">Which pixels melt <button type="button" part="link" class="link" data-act="filters-reset">reset</button></h3>
       <p class="hint">Drag a slider to see what's picked: everything else stays put.</p>
       <div class="ranges" data-group="filters"></div>
       <label class="check"><input type="checkbox" data-opt="mask"> Keep highlighting what will melt</label>
     </section>
 
     <section>
-      <h3>Save</h3>
+      <h3 part="heading">Save</h3>
       <div class="row">
-        <button type="button" class="btn" data-act="png" data-needs-image>Save picture</button>
-        <button type="button" class="btn" data-act="open">Open another</button>
+        <button type="button" part="button" class="btn" data-act="png" data-needs-image>Save picture</button>
+        <button type="button" part="button" class="btn" data-act="open">Open another</button>
       </div>
       <div class="gif-opts">
         <label><span>Frames</span>
-          <select data-opt="frames"><option>24</option><option selected>45</option><option>90</option><option>150</option></select>
+          <select part="select" data-opt="frames"><option>24</option><option selected>45</option><option>90</option><option>150</option></select>
         </label>
         <label><span>Size</span>
-          <select data-opt="gif-size"><option value="320">Small</option><option value="480" selected>Medium</option><option value="720">Large</option></select>
+          <select part="select" data-opt="gif-size"><option value="320">Small</option><option value="480" selected>Medium</option><option value="720">Large</option></select>
         </label>
         <label class="check"><input type="checkbox" data-opt="boomerang" checked> Loop back</label>
       </div>
-      <button type="button" class="btn primary wide" data-act="gif" data-needs-image>Make animated GIF</button>
+      <button type="button" part="button button-primary" class="btn primary wide" data-act="gif" data-needs-image>Make animated GIF</button>
       <progress class="gif-progress" max="1" value="0" hidden></progress>
       <figure class="gif-out" hidden>
         <img alt="Animated GIF of the picture melting">
         <figcaption></figcaption>
         <div class="row">
-          <button type="button" class="btn" data-act="gif-save">Save GIF</button>
-          <button type="button" class="btn" data-act="gif-share" hidden>Share</button>
+          <button type="button" part="button" class="btn" data-act="gif-save">Save GIF</button>
+          <button type="button" part="button" class="btn" data-act="gif-share" hidden>Share</button>
         </div>
       </figure>
     </section>
@@ -166,7 +181,7 @@ const TEMPLATE = `
 </div>`;
 
 export class PixelMelterElement extends HTMLElement {
-  static observedAttributes = ['theme'];
+  static observedAttributes = ['theme', 'src'];
 
   private root!: ShadowRoot;
   private $ = <T extends Element = HTMLElement>(sel: string) => this.root.querySelector(sel) as T;
@@ -214,6 +229,8 @@ export class PixelMelterElement extends HTMLElement {
     this.buildRanges();
     this.bind();
     this.updateButtons();
+    const src = this.getAttribute('src');
+    if (src) void this.loadUrl(src);
   }
 
   disconnectedCallback() {
@@ -221,8 +238,9 @@ export class PixelMelterElement extends HTMLElement {
     this.cancelGif();
   }
 
-  attributeChangedCallback() {
-    /* Styling is done in CSS from the attribute. */
+  attributeChangedCallback(name: string, old: string | null, value: string | null) {
+    // theme is styled from CSS; src is loaded here once started (connect loads the first one).
+    if (name === 'src' && this.started && value && value !== old) void this.loadUrl(value);
   }
 
   // ---- Controls -----------------------------------------------------------
@@ -232,6 +250,7 @@ export class PixelMelterElement extends HTMLElement {
       const group = this.$(spec.key === 'drip' ? '[data-group="drip"]' : '[data-group="filters"]');
       const el = document.createElement('div');
       el.className = 'range';
+      el.setAttribute('part', 'range');
       el.dataset.key = spec.key;
       el.innerHTML = `
         <div class="range-head"><span>${spec.label}</span><output></output></div>
@@ -303,6 +322,7 @@ export class PixelMelterElement extends HTMLElement {
     this.sources = {
       open: () => fileInput.click(),
       sample: () => this.loadSource(drawSample(), 'sample'),
+      shuffle: () => this.randomize(),
       melt: () => this.meltOnce(true),
       play: () => (this.playing ? this.stop() : this.play()),
       undo: () => this.undoStep(),
@@ -399,6 +419,7 @@ export class PixelMelterElement extends HTMLElement {
   // ---- Loading ------------------------------------------------------------
 
   private async loadBlob(blob: Blob) {
+    const token = ++this.loadToken;
     this.say('Opening…');
     try {
       let bmp: ImageBitmap;
@@ -407,6 +428,7 @@ export class PixelMelterElement extends HTMLElement {
       } catch {
         bmp = await createImageBitmap(await loadImg(blob));
       }
+      if (token !== this.loadToken) return bmp.close();
       this.loadSource(bmp, 'name' in blob ? String((blob as File).name) : 'picture');
       bmp.close();
     } catch {
@@ -414,7 +436,63 @@ export class PixelMelterElement extends HTMLElement {
     }
   }
 
-  private loadSource(src: HTMLCanvasElement | ImageBitmap, name: string) {
+  /** Bumped on every load, so a slow earlier one can't replace a newer picture. */
+  private loadToken = 0;
+
+  private async loadUrl(url: string) {
+    const token = ++this.loadToken;
+    this.say('Opening…');
+    try {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.decoding = 'async';
+      img.src = url;
+      await img.decode();
+      if (token !== this.loadToken) return;
+      const name = decodeURIComponent(new URL(url, location.href).pathname.split('/').pop() || 'picture');
+      this.loadSource(img, name);
+    } catch {
+      if (token === this.loadToken) this.say('Couldn’t open that picture.');
+    }
+  }
+
+  /**
+   * Picks random drip and filter settings, and moves the sliders to match. With a
+   * picture open, tries until at least a quarter of it will melt.
+   */
+  randomize(): MeltSettings {
+    const r = Math.random;
+    const span = (min: number, max: number, minWidth: number): [number, number] => {
+      const w = minWidth + r() * (max - min - minWidth);
+      const lo = min + r() * (max - min - w);
+      return [Math.round(lo), Math.round(lo + w)];
+    };
+    const pick = (): MeltSettings => {
+      const dripMax = 0.05 + r() * 0.3;
+      const dripMin = r() * dripMax * 0.6;
+      const hueStart = Math.floor(r() * 360);
+      const hueEnd = (hueStart + 60 + Math.floor(r() * 200)) % 360;
+      return {
+        // Rounded to the slider's half-percent steps.
+        drip: [Math.round(dripMin * 200) / 200, Math.round(dripMax * 200) / 200],
+        hue: r() < 0.5 ? [0, 360] : [hueStart, hueEnd],
+        sat: r() < 0.5 ? [0, 100] : span(0, 100, 35),
+        val: r() < 0.5 ? [0, 100] : span(0, 100, 35),
+      };
+    };
+    let next = pick();
+    for (let tries = 1; this.px && tries < 40; tries++) {
+      if (filterCoverage(this.px, compileFilter(next)) >= 0.25) break;
+      next = tries < 39 ? pick() : { ...next, hue: [0, 360], sat: [0, 100], val: [0, 100] };
+    }
+    this.settings = next;
+    for (const spec of RANGES) this.drawRange(spec);
+    this.settingsChanged(true);
+    this.queuePaint();
+    return structuredClone(next);
+  }
+
+  private loadSource(src: HTMLCanvasElement | ImageBitmap | HTMLImageElement, name: string) {
     this.stop();
     const max = Number(this.getAttribute('max-size')) || DEFAULT_MAX_SIZE;
     const scale = Math.min(1, max / Math.max(src.width, src.height));
@@ -434,6 +512,8 @@ export class PixelMelterElement extends HTMLElement {
     this.updateButtons();
     this.paint();
     this.say(`${name === 'sample' ? 'Sample' : 'Opened'} · ${w}×${h}. Press Melt, or Play to keep going.`);
+    if (this.hasAttribute('randomize')) this.randomize();
+    if (this.hasAttribute('autoplay') && !matchMedia('(prefers-reduced-motion: reduce)').matches) this.play();
   }
 
   // ---- Melting ------------------------------------------------------------
