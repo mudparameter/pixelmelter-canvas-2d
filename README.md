@@ -38,31 +38,29 @@ when wider than 780px).
 |-------------|---------|---|
 | `src`       |         | A picture URL to open (on load, and again whenever it changes) |
 | `randomize` | off     | Pick random settings that are sure to visibly melt whenever a picture opens |
-| `autoplay`  | off     | Start melting as soon as a picture opens (skipped with reduced motion) |
-| `theme`     | `light` | `light`, `dark`, or `auto` (follow the OS) |
+| `melt`      | off     | Melt once, visibly, when a picture opens (Undo brings the original back) |
+| `autoplay`  | off     | Keep melting once a picture opens (skipped with reduced motion, or if `melt` is set) |
 | `max-size`  | `1600`  | Pictures are scaled so their longest side is at most this |
 
 ```html
-<pixel-melter src="/images/foo.jpg" randomize autoplay></pixel-melter>
+<pixel-melter src="/images/foo.jpg" randomize melt></pixel-melter>
 ```
 
-`element.randomize()` does the same as the "shuffle settings" button.
+`element.randomize()` does the same as the Shuffle button.
 
 ### Styling
 
-CSS variables on the element: `--pm-font`, `--pm-font-size` (15px), `--pm-bg`,
-`--pm-surface`, `--pm-fg`, `--pm-muted`, `--pm-line`, `--pm-accent`,
-`--pm-accent-fg`, `--pm-control` (sliders and checkboxes; defaults to the accent),
-`--pm-radius` (frame, buttons, inputs), `--pm-shadow`, `--pm-bar-shadow`,
-`--pm-thumb-radius`.
+It looks like a Windows 98 window out of the box. To adjust it from the page,
+set CSS variables on the element: `--pm-font`, `--pm-font-size` (12px),
+`--pm-face` (#c0c0c0), the bevel colours `--pm-hilight`, `--pm-light`,
+`--pm-shade`, `--pm-dark`, plus `--pm-field` (input backgrounds), `--pm-text`,
+`--pm-select` (navy highlights), `--pm-title` / `--pm-title-2` (title bar
+gradient), `--pm-workspace` (grey behind the picture) and `--pm-desktop` (teal,
+behind the window in full screen).
 
-Parts, for `pixel-melter::part(name)`: `frame`, `stage`, `picture`, `actions`,
-`status`, `panel`, `heading`, `button`, `button-primary`, `range`, `select`, `link`.
-
-```css
-pixel-melter { --pm-radius: 0; --pm-shadow: none; --pm-control: #000080; }
-pixel-melter::part(button) { border: 2px solid; border-color: #fff #404040 #404040 #fff; }
-```
+Parts, for `pixel-melter::part(name)`: `frame`, `titlebar`, `actions`, `stage`,
+`picture`, `panel`, `group`, `heading`, `button`, `button-primary`, `range`,
+`select`, `statusbar`, `status`.
 
 ## Hosting the app by itself
 
