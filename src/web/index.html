@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>PixelMelter</title>
+    <meta name="description" content="Melt the pixels of any picture and save it as a PNG or animated GIF. Runs entirely in your browser." />
+    <style>
+      :root { color-scheme: light dark; }
+      body { margin: 0; padding: 16px; font-family: system-ui, sans-serif; background: Canvas; color: CanvasText; }
+      main { max-width: 1200px; margin: 0 auto; }
+      h1 { font-size: 1.4rem; margin: 0 0 12px; }
+    </style>
+    <script type="module" src="./element.ts"></script>
+  </head>
+  <body>
+    <main>
+      <h1>PixelMelter</h1>
+      <pixel-melter theme="auto"></pixel-melter>
+    </main>
+  </body>
+</html>

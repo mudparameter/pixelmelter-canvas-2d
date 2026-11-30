@@ -1,9 +1,11 @@
-const express = require('express')
+// Serves the built app (out/web) for hosts like Heroku, which run `npm run build`
+// on deploy and then `npm start`. For local work, `npm run dev` is nicer.
+import express from 'express'
 
 const app = express()
-app.use(express.static('public'))
+app.use(express.static('out/web'))
 
-const PORT = process.env.PORT || 3000
+const PORT = process.env.PORT || 3001
 app.listen(PORT, () => {
-  console.log(`PixelMelter (2d canvas PoC) running at http://localhost:${PORT}`)
+  console.log(`PixelMelter running at http://localhost:${PORT}`)
 })

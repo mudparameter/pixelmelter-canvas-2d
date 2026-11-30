@@ -4,16 +4,27 @@
   "description": "a small pixel manipulation webapp",
   "main": "server.js",
   "scripts": {
+    "dev": "vite",
+    "build:web": "vite build",
+    "build": "vite build",
+    "preview": "vite build && vite preview",
     "start": "node server.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "typecheck": "tsc",
+    "test": "node --test test/*.test.ts"
   },
   "author": "hopzebordah",
   "license": "ISC",
   "dependencies": {
-    "express": "^4.17.1",
-    "nodemon": "^2.0.7"
+    "express": "^4.17.1"
   },
   "engines": {
-    "node": "14.16.1"
-  }
+    "node": ">=20.19"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "gifenc": "^1.0.3",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8"
+  },
+  "type": "module"
 }
