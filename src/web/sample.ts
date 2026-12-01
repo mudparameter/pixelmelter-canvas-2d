@@ -9,6 +9,10 @@ export function drawSample(width = 960, height = 640): HTMLCanvasElement {
   const rand = makeRandom(7);
   const horizon = height * 0.62;
 
+  // An opaque base, so no half-covered rows are left see-through.
+  ctx.fillStyle = '#120c2c';
+  ctx.fillRect(0, 0, width, height);
+
   const sky = ctx.createLinearGradient(0, 0, 0, horizon);
   sky.addColorStop(0, '#1b1446');
   sky.addColorStop(0.45, '#6b2c7a');

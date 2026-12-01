@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { compileFilter, DEFAULT_SETTINGS, DIRECTIONS, directionStep, filterCoverage, makeRandom, melt, type MeltSettings } from '../src/core/melt.ts';
 import { randomSettings, smartSettings } from '../src/core/presets.ts';
+import { meltPixels, parseRecipe } from '../src/core/recipe.ts';
 
 const rgb = (r: number, g: number, b: number) => (0xff000000 | (b << 16) | (g << 8) | r) >>> 0;
 const settings = (over: Partial<MeltSettings>): MeltSettings => ({ ...DEFAULT_SETTINGS, ...over });
@@ -140,4 +141,35 @@ test('smart settings pick out the main colour and melt away from it', () => {
   const grey = new Uint32Array(w * h);
   for (let i = 0; i < grey.length; i++) { const v = (i * 7) % 256; grey[i] = rgb(v, v, v); }
   assert.match(smartSettings(grey, w, h).reason, /highlights|shadows/);
+});
+
+test('a recipe with a seed always gives the same pixels', () => {
+  const w = 64, h = 48;
+  const recipe = { seed: 1234, steps: 3, randomize: true, settings: { drip: [0.05, 0.2] as [number, number], direction: 'down-left' as const } };
+  const a = image(w, h), b = image(w, h);
+  const ra = meltPixels(a, w, h, recipe);
+  const rb = meltPixels(b, w, h, structuredClone(recipe));
+  assert.deepEqual(a, b);
+  assert.deepEqual(ra, rb);
+  assert.equal(ra.settings.direction, 'down-left');
+  assert.deepEqual(ra.settings.drip, [0.05, 0.2], 'given settings win over random ones');
+  assert.notDeepEqual(a, image(w, h), 'it melted');
+
+  // Same as doing it by hand: settings first, then every step, all from one stream.
+  const c = image(w, h);
+  const random = makeRandom(1234);
+  const s = { ...randomSettings(c, { once: false, random, direction: 'down-left' }), ...recipe.settings };
+  for (let i = 0; i < 3; i++) melt(c, w, h, s, random);
+  assert.deepEqual(c, a);
+
+  const other = image(w, h);
+  meltPixels(other, w, h, { ...recipe, seed: 99 });
+  assert.notDeepEqual(other, a, 'a different seed melts differently');
+});
+
+test('recipes from JSON', () => {
+  assert.deepEqual(parseRecipe('{"seed":1,"steps":2}'), { seed: 1, steps: 2 });
+  assert.equal(parseRecipe('{oops'), null);
+  assert.equal(parseRecipe('[1,2]'), null);
+  assert.equal(parseRecipe('null'), null);
 });

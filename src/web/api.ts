@@ -2,41 +2,21 @@
 // picture in a collage when the page opens:
 //
 //   import { meltImg } from '/apps/pixel-melter/pixelmelter-core.js';
-//   for (const img of document.querySelectorAll('.collage img')) meltImg(img, { randomize: true });
+//   for (const img of document.querySelectorAll('.collage img')) meltImg(img, { smart: true });
 //
 // or, from a plain <script> after loading either file: window.PixelMelter.meltImg(...)
-import {
-  compileFilter,
-  DEFAULT_SETTINGS,
-  DIRECTIONS,
-  makeRandom,
-  melt,
-  type Direction,
-  type MeltSettings,
-} from '../core/melt.ts';
+//
+// The app (<pixel-melter src=... recipe=...>) loads and melts through the same
+// loadPicture → rasterize → meltPixels steps, so a recipe gives the same pixels in both.
+import { DEFAULT_SETTINGS, DIRECTIONS, type Direction, type MeltSettings } from '../core/melt.ts';
 import { randomSettings, smartSettings } from '../core/presets.ts';
+import { meltPixels, type MeltOptions } from '../core/recipe.ts';
 
-export { DEFAULT_SETTINGS, DIRECTIONS, randomSettings, smartSettings };
-export type { Direction, MeltSettings };
+export { DEFAULT_SETTINGS, DIRECTIONS, meltPixels, randomSettings, smartSettings };
+export type { Direction, MeltOptions, MeltSettings };
 
 export type ImageSource = string | URL | Blob | HTMLImageElement | HTMLCanvasElement | ImageBitmap;
-
-export interface MeltOptions {
-  /** How many times to melt. Default 1. */
-  steps?: number;
-  /** Settings to use; anything left out comes from the defaults (or from randomize / smart). */
-  settings?: Partial<MeltSettings>;
-  /** Random settings that are sure to show (longer drips when steps is 1 or 2). */
-  randomize?: boolean;
-  /** Settings chosen from the picture's colours. Wins over randomize. */
-  smart?: boolean;
-  /** Shortcut for settings.direction. */
-  direction?: Direction;
-  /** Longest side to work at, in pixels. Default 1600. */
-  maxSize?: number;
-  /** Same seed, same melt. */
-  seed?: number;
-}
+export type Drawable = HTMLCanvasElement | ImageBitmap;
 
 export interface MeltResult {
   /** The melted picture. */
@@ -47,60 +27,62 @@ export interface MeltResult {
   reason?: string;
 }
 
-/** Loads anything picture-like into something a canvas can draw. */
-async function load(src: ImageSource): Promise<CanvasImageSource & { width: number; height: number }> {
-  if (src instanceof HTMLImageElement) {
-    if (!src.complete || src.naturalWidth === 0) await src.decode();
-    // A bitmap has the picture's real size, not the size the <img> is shown at.
-    return createImageBitmap(src);
-  }
+/**
+ * Loads anything picture-like at its real size. URLs are fetched with CORS, so
+ * the pixels can be read. The app opens `src` with this too, so a picture loads
+ * the same way in both.
+ */
+export async function loadPicture(src: ImageSource): Promise<Drawable> {
   if (src instanceof HTMLCanvasElement || (typeof ImageBitmap !== 'undefined' && src instanceof ImageBitmap)) return src;
   if (src instanceof Blob) return createImageBitmap(src, { imageOrientation: 'from-image' });
-  const img = new Image();
-  img.crossOrigin = 'anonymous';
-  img.src = String(src);
-  await img.decode();
+  let img: HTMLImageElement;
+  if (src instanceof HTMLImageElement) {
+    img = src;
+  } else {
+    img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.src = String(src);
+  }
+  if (!img.complete || img.naturalWidth === 0) await img.decode();
+  // A bitmap has the picture's real size, not the size an <img> is shown at.
   return createImageBitmap(img);
 }
 
-/** Melts a picture and returns it on a new canvas. Nothing is shown on the page. */
-export async function meltImage(source: ImageSource, opts: MeltOptions = {}): Promise<MeltResult> {
-  const pic = await load(source);
-  const max = opts.maxSize ?? 1600;
-  const scale = Math.min(1, max / Math.max(pic.width, pic.height));
+/**
+ * The picture's pixels, scaled so the longest side is at most `maxSize`. The app
+ * and meltImage() both get their pixels here, so the scaling is the same:
+ * a CPU canvas, high-quality smoothing.
+ */
+export function rasterize(pic: Drawable, maxSize = 1600): ImageData {
+  const scale = Math.min(1, maxSize / Math.max(pic.width, pic.height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(pic.width * scale));
   canvas.height = Math.max(1, Math.round(pic.height * scale));
   const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+  ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(pic, 0, 0, canvas.width, canvas.height);
-  if (pic instanceof ImageBitmap && pic !== source) pic.close();
-
-  let data: ImageData;
   try {
-    data = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    return ctx.getImageData(0, 0, canvas.width, canvas.height);
   } catch {
     throw new Error('PixelMelter: that picture is on another site that does not allow reading it (CORS).');
   }
-  const px = new Uint32Array(data.data.buffer);
-  const steps = Math.max(0, Math.round(opts.steps ?? 1));
-  const random = makeRandom(opts.seed);
+}
 
-  let settings: MeltSettings = { ...DEFAULT_SETTINGS };
-  let reason: string | undefined;
-  if (opts.smart) {
-    const smart = smartSettings(px, canvas.width, canvas.height);
-    settings = smart.settings;
-    reason = smart.reason;
-  } else if (opts.randomize) {
-    settings = randomSettings(px, { once: steps <= 2, random, direction: opts.direction ?? opts.settings?.direction });
+/** Melts a picture and returns it on a new canvas. Nothing is shown on the page. */
+export async function meltImage(source: ImageSource, opts: MeltOptions = {}): Promise<MeltResult> {
+  const pic = await loadPicture(source);
+  let data: ImageData;
+  try {
+    data = rasterize(pic, opts.maxSize ?? 1600);
+  } finally {
+    if (pic instanceof ImageBitmap && pic !== source) pic.close();
   }
-  settings = { ...settings, ...opts.settings };
-  if (opts.direction) settings.direction = opts.direction;
-
-  const filter = compileFilter(settings);
-  for (let i = 0; i < steps; i++) melt(px, canvas.width, canvas.height, settings, random, filter);
-  ctx.putImageData(data, 0, 0);
+  const { settings, reason } = meltPixels(new Uint32Array(data.data.buffer), data.width, data.height, opts);
+  const canvas = document.createElement('canvas');
+  canvas.width = data.width;
+  canvas.height = data.height;
+  canvas.getContext('2d')!.putImageData(data, 0, 0);
   return { canvas, settings, reason };
 }
 
@@ -152,7 +134,7 @@ export function restoreImg(img: HTMLImageElement): void {
   img.src = saved.src;
 }
 
-export const PixelMelter = { meltImage, meltImg, restoreImg, smartSettings, randomSettings, DIRECTIONS, DEFAULT_SETTINGS };
+export const PixelMelter = { meltImage, meltImg, restoreImg, meltPixels, smartSettings, randomSettings, DIRECTIONS, DEFAULT_SETTINGS };
 
 declare global {
   interface Window {

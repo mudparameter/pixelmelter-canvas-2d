@@ -10,6 +10,12 @@
 //                                     changes (fetched with CORS, so it can't taint the canvas)
 //   randomize                         pick random settings, sure to visibly melt, each time a
 //                                     picture opens (also: element.randomize(), or "shuffle")
+//   recipe='{"seed":1,"steps":3,...}'  replay a melt made with meltImage(src, recipe) from
+//                                     pixelmelter-core.js: the same src and recipe give exactly
+//                                     the same pixels. JSON of MeltOptions (steps, settings,
+//                                     randomize, smart, direction, seed, maxSize). Applies to the
+//                                     src picture only and wins over smart/randomize/melt/autoplay;
+//                                     Undo and Reset bring back the unmelted picture
 //   smart                             choose settings from the picture's colours each time a
 //                                     picture opens (also: element.smart(), or the Smart button)
 //   melt                              melt once, visibly, as soon as a picture opens (Undo brings
@@ -43,6 +49,8 @@ import {
   type PixelFilter,
 } from '../core/melt.ts';
 import { randomSettings, smartSettings } from '../core/presets.ts';
+import { meltPixels, parseRecipe, type MeltOptions } from '../core/recipe.ts';
+import { loadPicture, rasterize, type Drawable } from './api.ts';
 import type { GifJob, GifMessage } from '../core/gif.worker.ts';
 import { drawSample } from './sample.ts';
 
@@ -230,7 +238,7 @@ const TEMPLATE = `
 </div>`;
 
 export class PixelMelterElement extends HTMLElement {
-  static observedAttributes = ['src'];
+  static observedAttributes = ['src', 'recipe'];
 
   private root!: ShadowRoot;
   private $ = <T extends Element = HTMLElement>(sel: string) => this.root.querySelector(sel) as T;
@@ -289,8 +297,10 @@ export class PixelMelterElement extends HTMLElement {
   }
 
   attributeChangedCallback(name: string, old: string | null, value: string | null) {
-    // Loaded here once started; connecting loads the first one.
-    if (name === 'src' && this.started && value && value !== old) void this.loadUrl(value);
+    // Loaded here once started; connecting loads the first one. A new recipe replays on src.
+    if (!this.started || value === old) return;
+    const src = this.getAttribute('src');
+    if (src && (name === 'src' || name === 'recipe')) void this.loadUrl(src);
   }
 
   // ---- Controls -----------------------------------------------------------
@@ -514,18 +524,25 @@ export class PixelMelterElement extends HTMLElement {
   /** Bumped on every load, so a slow earlier one can't replace a newer picture. */
   private loadToken = 0;
 
+  /** Opens `src`, the same way meltImage() does, and replays the recipe if there is one. */
   private async loadUrl(url: string) {
     const token = ++this.loadToken;
+    const rawRecipe = this.getAttribute('recipe');
+    const recipe = rawRecipe ? parseRecipe(rawRecipe) : null;
     this.say('Opening...');
     try {
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.decoding = 'async';
-      img.src = url;
-      await img.decode();
-      if (token !== this.loadToken) return;
-      const name = decodeURIComponent(new URL(url, location.href).pathname.split('/').pop() || 'picture');
-      this.loadSource(img, name);
+      const pic = await loadPicture(url);
+      if (token !== this.loadToken) return void (pic instanceof ImageBitmap && pic.close());
+      const u = new URL(url, location.href);
+      // next/image URLs keep the real file name in ?url=.
+      const path = u.searchParams.get('url') ?? u.pathname;
+      const name = decodeURIComponent(path.split('/').pop() || 'picture');
+      try {
+        this.loadSource(pic, name, recipe ?? undefined);
+      } finally {
+        if (pic instanceof ImageBitmap) pic.close();
+      }
+      if (rawRecipe && !recipe) this.say('Ignored the recipe: it is not valid JSON');
     } catch {
       if (token === this.loadToken) this.say('Could not open that picture.');
     }
@@ -563,18 +580,17 @@ export class PixelMelterElement extends HTMLElement {
     for (const r of this.root.querySelectorAll<HTMLInputElement>('input[name="dir"]')) r.checked = r.value === d;
   }
 
-  private loadSource(src: HTMLCanvasElement | ImageBitmap | HTMLImageElement, name: string) {
+  /**
+   * Shows a new picture. Its pixels come from rasterize(), like meltImage()'s, so
+   * a recipe melts exactly the same pixels here as there.
+   */
+  private loadSource(src: Drawable, name: string, recipe?: MeltOptions) {
     this.stop();
-    const max = Number(this.getAttribute('max-size')) || DEFAULT_MAX_SIZE;
-    const scale = Math.min(1, max / Math.max(src.width, src.height));
-    const w = Math.max(1, Math.round(src.width * scale));
-    const h = Math.max(1, Math.round(src.height * scale));
+    const max = recipe?.maxSize ?? (Number(this.getAttribute('max-size')) || DEFAULT_MAX_SIZE);
+    this.original = rasterize(src, max);
+    const { width: w, height: h } = this.original;
     this.canvas.width = w;
     this.canvas.height = h;
-    this.ctx.imageSmoothingQuality = 'high';
-    this.ctx.clearRect(0, 0, w, h);
-    this.ctx.drawImage(src, 0, 0, w, h);
-    this.original = this.ctx.getImageData(0, 0, w, h);
     this.current = new ImageData(new Uint8ClampedArray(this.original.data), w, h);
     this.px = new Uint32Array(this.current.data.buffer);
     this.maskImage = null;
@@ -585,6 +601,16 @@ export class PixelMelterElement extends HTMLElement {
     this.say(name === 'sample' ? 'Ready' : name);
     this.$('.size').textContent = `${w} x ${h}`;
     this.showCoverage();
+    if (recipe) {
+      // Undo goes back to the picture as it was before the recipe.
+      this.pushUndo();
+      const { settings, reason } = meltPixels(this.px, w, h, recipe);
+      this.applySettings(settings);
+      this.paint();
+      this.updateButtons();
+      if (reason) this.say(reason);
+      return;
+    }
     if (this.hasAttribute('smart')) this.smart();
     else if (this.hasAttribute('randomize')) this.randomize();
     if (this.hasAttribute('melt')) this.meltOnce(true);
