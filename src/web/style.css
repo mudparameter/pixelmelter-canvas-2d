@@ -133,9 +133,11 @@ p { margin: 0; }
   padding: 4px 2px;
   background: var(--pm-face);
 }
-.actions .btn { min-width: 0; flex: 1 1 auto; }
+.actions .btn { min-width: 0; flex: 1 1 auto; padding: 0 6px; }
+.actions .btn:active:not(:disabled), .actions .btn[aria-pressed='true'] { padding: 1px 5px 0 7px; }
 @container (min-width: 520px) {
-  .actions .btn { flex: 0 0 auto; min-width: 64px; }
+  .actions .btn { flex: 0 0 auto; min-width: 64px; padding: 0 12px; }
+  .actions .btn:active:not(:disabled), .actions .btn[aria-pressed='true'] { padding: 1px 11px 0 13px; }
 }
 @container (min-width: 780px) {
   .actions { position: static; }
@@ -395,6 +397,52 @@ select:focus-visible { outline: 1px dotted var(--pm-text); outline-offset: -4px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.statusbar .status { flex: 1 1 auto; min-width: 0; }
+.statusbar .status { flex: 1 1 auto; min-width: 0; white-space: normal; }
 .statusbar .size:empty { display: none; }
 .statusbar .coverage { flex: none; }
+
+/* ---- Direction: eight radio buttons laid out like a compass ---- */
+
+.direction { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; }
+.compass {
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  gap: 2px 6px;
+}
+.dir, .dir-center {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 20px;
+  cursor: default;
+}
+.dir span { width: 1em; text-align: center; font-size: 1.1em; line-height: 1; }
+.dir-center::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin: 0 auto;
+  background: var(--pm-shade);
+}
+.dir-center { justify-content: center; }
+/* Win98 radio: a sunken white circle with a black dot. */
+.dir input {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin: 0;
+  border-radius: 50%;
+  background: var(--pm-field);
+  box-shadow: inset -1px -1px var(--pm-hilight), inset 1px 1px var(--pm-shade), inset -2px -2px var(--pm-light),
+    inset 2px 2px var(--pm-dark);
+}
+.dir input:checked { background: radial-gradient(circle, var(--pm-text) 0 2px, var(--pm-field) 2.5px); }
+.dir input:focus-visible { outline: 1px dotted var(--pm-text); outline-offset: 2px; }
+@media (pointer: coarse) {
+  .compass { gap: 4px 10px; }
+  .dir { min-height: 32px; }
+  .dir input { width: 18px; height: 18px; }
+  .dir input:checked { background: radial-gradient(circle, var(--pm-text) 0 3px, var(--pm-field) 3.5px); }
+}

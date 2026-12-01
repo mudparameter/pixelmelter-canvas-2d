@@ -10,11 +10,16 @@
 //                                     changes (fetched with CORS, so it can't taint the canvas)
 //   randomize                         pick random settings, sure to visibly melt, each time a
 //                                     picture opens (also: element.randomize(), or "shuffle")
+//   smart                             choose settings from the picture's colours each time a
+//                                     picture opens (also: element.smart(), or the Smart button)
 //   melt                              melt once, visibly, as soon as a picture opens (Undo brings
 //                                     the original back); with randomize, drips are longer
 //   autoplay                          start playing as soon as a picture opens (not when the
 //                                     visitor prefers reduced motion; ignored if melt is set)
 //   max-size="1600"                   longest side pictures are scaled to, in pixels
+//
+// Loading this file also gives the melting functions without the app (meltImage, meltImg,
+// restoreImg...): import them from it, or use window.PixelMelter. See api.ts.
 //
 // It looks like a Windows 98 window. Styling from the page, CSS variables on the element:
 //   --pm-font, --pm-font-size (12px), --pm-face (#c0c0c0), --pm-hilight, --pm-light,
@@ -28,12 +33,16 @@ import css from './style.css?inline';
 import {
   compileFilter,
   DEFAULT_SETTINGS,
+  DIRECTIONS,
+  directionStep,
   filterCoverage,
   makeRandom,
   melt,
+  type Direction,
   type MeltSettings,
   type PixelFilter,
 } from '../core/melt.ts';
+import { randomSettings, smartSettings } from '../core/presets.ts';
 import type { GifJob, GifMessage } from '../core/gif.worker.ts';
 import { drawSample } from './sample.ts';
 
@@ -52,7 +61,7 @@ interface RangeSpec {
   wraps?: boolean;
   /** Slider units per setting unit (drip is stored 0..1, shown in percent). */
   scale?: number;
-  format: (a: number, b: number) => string;
+  format: (a: number, b: number, s: MeltSettings) => string;
 }
 
 const RANGES: RangeSpec[] = [
@@ -63,7 +72,7 @@ const RANGES: RangeSpec[] = [
     max: 50,
     step: 0.5,
     scale: 100,
-    format: (a, b) => `${fmt(Math.min(a, b))}–${fmt(Math.max(a, b))}% of height`,
+    format: (a, b, s) => `${fmt(Math.min(a, b))}–${fmt(Math.max(a, b))}% of ${sideName(s.direction)}`,
   },
   {
     key: 'hue',
@@ -94,6 +103,32 @@ const RANGES: RangeSpec[] = [
 ];
 
 const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
+/** What drip lengths are measured against, for each direction. */
+const sideName = (d?: Direction) => {
+  const [dx, dy] = directionStep(d);
+  return dx === 0 ? 'height' : dy === 0 ? 'width' : 'short side';
+};
+
+const ARROWS: Record<Direction, string> = {
+  'up-left': '↖', up: '↑', 'up-right': '↗', left: '←', right: '→', 'down-left': '↙', down: '↓', 'down-right': '↘',
+};
+const DIRECTION_LABEL = (d: Direction) => d[0]!.toUpperCase() + d.slice(1).replace('-', ' and ');
+const COMPASS = DIRECTIONS.map(
+  (d) =>
+    `<label class="dir" title="${DIRECTION_LABEL(d)}"><input type="radio" name="dir" value="${d}" aria-label="${DIRECTION_LABEL(d)}"><span aria-hidden="true">${ARROWS[d]}</span></label>`,
+);
+COMPASS.splice(4, 0, '<span class="dir-center" aria-hidden="true"></span>');
+
+/** iPhones and iPads (which call themselves Macs) save shared pictures with "Save Image". */
+const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const SHARE_LABEL = IS_IOS ? 'Save to Photos...' : 'Share...';
+const CAN_SHARE_FILES = (() => {
+  try {
+    return !!navigator.canShare?.({ files: [new File([new Uint8Array(1)], 'x.png', { type: 'image/png' })] });
+  } catch {
+    return false;
+  }
+})();
 
 // 16×16 pixel-art icons, drawn with hard edges like the real thing.
 const ICON_APP =
@@ -119,6 +154,7 @@ const TEMPLATE = `
     <button type="button" part="button" class="btn" data-act="reset" data-needs-image title="Back to the original">Reset</button>
     <span class="sep" aria-hidden="true"></span>
     <button type="button" part="button" class="btn" data-act="shuffle" title="Random settings">Shuffle</button>
+    <button type="button" part="button" class="btn" data-act="smart" data-needs-image title="Choose settings from the picture's colours">Smart</button>
   </div>
 
   <div class="stage" part="stage" tabindex="0" aria-label="Picture. Drop or paste a picture here.">
@@ -136,6 +172,10 @@ const TEMPLATE = `
   <div class="panel" part="panel">
     <fieldset part="group">
       <legend part="heading">Drips</legend>
+      <div class="direction">
+        <span>Direction</span>
+        <div class="compass" role="radiogroup" aria-label="Direction">${COMPASS.join('')}</div>
+      </div>
       <div class="ranges" data-group="drip"></div>
       <label class="single" part="range">
         <span class="range-head"><span>Speed</span><output data-out="fps"></output></span>
@@ -155,6 +195,7 @@ const TEMPLATE = `
     <fieldset part="group">
       <legend part="heading">Save</legend>
       <div class="row">
+        <button type="button" part="button" class="btn share" data-act="png-share" data-needs-image hidden title="Share, or save to your photos">${SHARE_LABEL}</button>
         <button type="button" part="button" class="btn" data-act="png" data-needs-image>Save PNG...</button>
         <button type="button" part="button" class="btn" data-act="open">Open...</button>
       </div>
@@ -174,7 +215,7 @@ const TEMPLATE = `
         <figcaption></figcaption>
         <div class="row">
           <button type="button" part="button" class="btn" data-act="gif-save">Save GIF...</button>
-          <button type="button" part="button" class="btn" data-act="gif-share" hidden>Share...</button>
+          <button type="button" part="button" class="btn share" data-act="gif-share" hidden title="Share, or save to your photos">${SHARE_LABEL}</button>
         </div>
       </figure>
     </fieldset>
@@ -235,6 +276,7 @@ export class PixelMelterElement extends HTMLElement {
     this.ctx = this.canvas.getContext('2d')!;
     this.buildRanges();
     this.bind();
+    this.drawDirection();
     this.updateButtons();
     this.showCoverage();
     const src = this.getAttribute('src');
@@ -311,7 +353,7 @@ export class PixelMelterElement extends HTMLElement {
       place(shadeA!, 0, pct(Math.min(va, vb)));
       place(shadeB!, pct(Math.max(va, vb)), 100);
     }
-    el.querySelector('output')!.textContent = spec.format(va, vb);
+    el.querySelector('output')!.textContent = spec.format(va, vb, this.settings);
   }
 
   private settingsChanged(filterChanged: boolean) {
@@ -338,6 +380,8 @@ export class PixelMelterElement extends HTMLElement {
       open: () => fileInput.click(),
       sample: () => this.loadSource(drawSample(), 'sample'),
       shuffle: () => this.randomize(),
+      smart: () => this.smart(),
+      'png-share': () => this.sharePng(),
       fullscreen: () => (document.fullscreenElement === this ? document.exitFullscreen() : this.requestFullscreen()),
       melt: () => this.meltOnce(true),
       play: () => (this.playing ? this.stop() : this.play()),
@@ -369,6 +413,12 @@ export class PixelMelterElement extends HTMLElement {
     readFps();
 
     this.$<HTMLInputElement>('[data-opt="mask"]').addEventListener('change', () => this.queuePaint());
+
+    this.$('.compass').addEventListener('change', (e) => {
+      this.settings.direction = (e.target as HTMLInputElement).value as Direction;
+      this.drawRange(RANGES[0]!); // the drip label names the side it's measured on
+    });
+    this.$('[data-act="png-share"]').hidden = !CAN_SHARE_FILES;
 
     const full = this.$('[data-act="fullscreen"]');
     full.hidden = !document.fullscreenEnabled;
@@ -482,41 +532,35 @@ export class PixelMelterElement extends HTMLElement {
   }
 
   /**
-   * Picks random drip and filter settings, and moves the sliders to match. With a
-   * picture open, tries until at least a quarter of it will melt.
+   * Picks random drip and filter settings (keeping the direction), and moves the
+   * sliders to match. With a picture open, tries until at least a quarter of it will melt.
    */
   randomize(): MeltSettings {
-    const r = Math.random;
-    const span = (min: number, max: number, minWidth: number): [number, number] => {
-      const w = minWidth + r() * (max - min - minWidth);
-      const lo = min + r() * (max - min - w);
-      return [Math.round(lo), Math.round(lo + w)];
-    };
-    const pick = (): MeltSettings => {
-      // A single melt step needs long drips to show; playing builds up from short ones.
-      const once = this.hasAttribute('melt');
-      const dripMax = once ? 0.15 + r() * 0.25 : 0.05 + r() * 0.3;
-      const dripMin = dripMax * (once ? 0.2 + r() * 0.4 : r() * 0.6);
-      const hueStart = Math.floor(r() * 360);
-      const hueEnd = (hueStart + 60 + Math.floor(r() * 200)) % 360;
-      return {
-        // Rounded to the slider's half-percent steps.
-        drip: [Math.round(dripMin * 200) / 200, Math.round(dripMax * 200) / 200],
-        hue: r() < 0.5 ? [0, 360] : [hueStart, hueEnd],
-        sat: r() < 0.5 ? [0, 100] : span(0, 100, 35),
-        val: r() < 0.5 ? [0, 100] : span(0, 100, 35),
-      };
-    };
-    let next = pick();
-    for (let tries = 1; this.px && tries < 40; tries++) {
-      if (filterCoverage(this.px, compileFilter(next)) >= 0.25) break;
-      next = tries < 39 ? pick() : { ...next, hue: [0, 360], sat: [0, 100], val: [0, 100] };
-    }
-    this.settings = next;
+    this.applySettings(randomSettings(this.px, { once: this.hasAttribute('melt'), direction: this.settings.direction }));
+    return structuredClone(this.settings);
+  }
+
+  /** Chooses settings from the picture's colours, and says why in the status bar. */
+  smart(): MeltSettings | null {
+    if (!this.px || !this.current) return null;
+    const { settings, reason } = smartSettings(this.px, this.current.width, this.current.height);
+    this.applySettings(settings);
+    this.say(reason);
+    return structuredClone(this.settings);
+  }
+
+  /** Uses these settings and moves every control to match. */
+  private applySettings(next: MeltSettings) {
+    this.settings = { ...DEFAULT_SETTINGS, ...next };
     for (const spec of RANGES) this.drawRange(spec);
+    this.drawDirection();
     this.settingsChanged(true);
     this.queuePaint();
-    return structuredClone(next);
+  }
+
+  private drawDirection() {
+    const d = this.settings.direction ?? 'down';
+    for (const r of this.root.querySelectorAll<HTMLInputElement>('input[name="dir"]')) r.checked = r.value === d;
   }
 
   private loadSource(src: HTMLCanvasElement | ImageBitmap | HTMLImageElement, name: string) {
@@ -541,7 +585,8 @@ export class PixelMelterElement extends HTMLElement {
     this.say(name === 'sample' ? 'Ready' : name);
     this.$('.size').textContent = `${w} x ${h}`;
     this.showCoverage();
-    if (this.hasAttribute('randomize')) this.randomize();
+    if (this.hasAttribute('smart')) this.smart();
+    else if (this.hasAttribute('randomize')) this.randomize();
     if (this.hasAttribute('melt')) this.meltOnce(true);
     else if (this.hasAttribute('autoplay') && !matchMedia('(prefers-reduced-motion: reduce)').matches) this.play();
   }
@@ -755,10 +800,32 @@ export class PixelMelterElement extends HTMLElement {
 
   private shareGif() {
     if (!this.gifBlob) return;
-    const file = new File([this.gifBlob], 'melted.gif', { type: 'image/gif' });
-    navigator.share({ files: [file] }).catch(() => {
-      /* Cancelled. */
-    });
+    this.share(new File([this.gifBlob], 'melted.gif', { type: 'image/gif' }));
+  }
+
+  /**
+   * Opens the phone's share sheet, where "Save Image" (iOS) or Photos (Android)
+   * puts it in the camera roll. The picture is made without waiting, because
+   * phones only allow sharing straight after a tap.
+   */
+  private sharePng() {
+    if (!this.current) return;
+    const url = this.snapshot().toDataURL('image/png');
+    const bin = atob(url.slice(url.indexOf(',') + 1));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    this.share(new File([bytes], 'melted.png', { type: 'image/png' }));
+  }
+
+  private share(file: File) {
+    navigator.share({ files: [file] }).then(
+      () => this.say(IS_IOS ? 'Saved or shared' : 'Shared'),
+      (e: unknown) => {
+        // Cancelling is fine; anything else falls back to a download.
+        if ((e as Error)?.name === 'AbortError') return;
+        download(file, file.name, this.root);
+      },
+    );
   }
 }
 
@@ -785,6 +852,8 @@ function download(blob: Blob, name: string, root: ShadowRoot) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
 }
+
+export * from './api.ts';
 
 if (!customElements.get('pixel-melter')) customElements.define('pixel-melter', PixelMelterElement);
 

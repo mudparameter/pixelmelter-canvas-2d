@@ -38,6 +38,7 @@ when wider than 780px).
 |-------------|---------|---|
 | `src`       |         | A picture URL to open (on load, and again whenever it changes) |
 | `randomize` | off     | Pick random settings that are sure to visibly melt whenever a picture opens |
+| `smart`     | off     | Choose settings from the picture's colours whenever a picture opens |
 | `melt`      | off     | Melt once, visibly, when a picture opens (Undo brings the original back) |
 | `autoplay`  | off     | Keep melting once a picture opens (skipped with reduced motion, or if `melt` is set) |
 | `max-size`  | `1600`  | Pictures are scaled so their longest side is at most this |
@@ -46,7 +47,47 @@ when wider than 780px).
 <pixel-melter src="/images/foo.jpg" randomize melt></pixel-melter>
 ```
 
-`element.randomize()` does the same as the Shuffle button.
+`element.randomize()` and `element.smart()` do the same as the Shuffle and
+Smart buttons. Smart looks at the picture's colours and melts one clear part of
+it (its main colour, or else the highlights or shadows), away from where that
+part sits; the status bar says what it picked.
+
+Pictures can melt in eight directions (the compass in the Drips box). On phones
+and tablets that can share files, a Share button (iOS: "Save to Photos...")
+opens the share sheet, where "Save Image" puts the picture in the camera roll.
+
+## Melting pictures from code (no app)
+
+`pixelmelter-core.js` (about 3 KB gzipped) melts pictures without the app, for
+example every picture in a collage when the page opens. `meltImg` changes an
+`<img>` in place: it keeps its size, classes and styles.
+
+```html
+<script type="module">
+  import { meltImg } from '/apps/pixel-melter/pixelmelter-core.js';
+  for (const img of document.querySelectorAll('.collage img')) {
+    meltImg(img, { smart: true });          // or { randomize: true }, or { settings: {...} }
+  }
+</script>
+```
+
+Loading either script also sets `window.PixelMelter`, and `pixelmelter.js`
+exports the same functions.
+
+| Function | |
+|---|---|
+| `meltImg(img, options)` | Melts an `<img>` in place; resolves to `{ canvas, settings, reason }`. Calling it again starts from the original. |
+| `restoreImg(img)` | Puts the original picture back. |
+| `meltImage(source, options)` | Melts a URL, Blob, `<img>`, canvas or ImageBitmap; resolves to `{ canvas, settings, reason }` without touching the page. |
+| `smartSettings(pixels, width, height)` / `randomSettings(pixels?, options)` | Just the settings. |
+
+Options: `steps` (default 1), `smart`, `randomize`, `direction` (`up`, `down`,
+`left`, `right`, `up-left`, `up-right`, `down-left`, `down-right`), `settings`
+(`{ drip: [min, max], hue: [from, to], sat: [lo, hi], val: [lo, hi], direction }`,
+drips as fractions of the picture's length in that direction), `maxSize`
+(default 1600), `seed`; for `meltImg` also `type` and `quality` of the melted
+picture. Pictures from other sites need CORS headers, or the browser won't let
+them be read.
 
 ### Styling
 

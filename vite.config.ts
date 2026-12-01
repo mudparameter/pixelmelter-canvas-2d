@@ -1,5 +1,6 @@
 // The website build: a folder of static files to put on any web server, under
-// any path. Pages load pixelmelter.js and use the <pixel-melter> element;
+// any path. Pages load pixelmelter.js and use the <pixel-melter> element, or
+// load pixelmelter-core.js to melt pictures from code without the app;
 // index.html is a ready page with just the app on it.
 import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
@@ -17,9 +18,17 @@ export default defineConfig({
     emptyOutDir: true,
     target: 'es2022',
     rollupOptions: {
-      input: { index: resolve('src/web/index.html'), pixelmelter: resolve('src/web/element.ts') },
-      // A name that stays the same, for pages to load; everything else is hashed.
-      output: { entryFileNames: (c) => (c.name === 'pixelmelter' ? 'pixelmelter.js' : 'assets/[name]-[hash].js') },
+      // Keep each entry's exports, so pages can import { meltImg } from them.
+      preserveEntrySignatures: 'exports-only',
+      input: {
+        index: resolve('src/web/index.html'),
+        pixelmelter: resolve('src/web/element.ts'),
+        'pixelmelter-core': resolve('src/web/core.ts'),
+      },
+      // Names that stay the same, for pages to load; everything else is hashed.
+      output: {
+        entryFileNames: (c) => (c.name.startsWith('pixelmelter') ? '[name].js' : 'assets/[name]-[hash].js'),
+      },
     },
   },
 });

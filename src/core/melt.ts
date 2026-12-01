@@ -1,17 +1,35 @@
 // The pixel-melting algorithm. No DOM here: it runs on the page and in the GIF worker.
 //
-// Every column is melted independently. Walking down a column, a pixel is
-// "sampled": if it passes the colour filter, it is dragged down over the next
-// k pixels (k random, between the drip lengths), and the walk carries on below
-// the drip. Pixels that fail the filter are left alone.
+// The picture is cut into lines running in the melt direction (columns for down,
+// rows for left, diagonals for down-left...), and each line is melted on its
+// own. Walking along a line, a pixel is "sampled": if it passes the colour
+// filter, it is dragged over the next k pixels (k random, between the drip
+// lengths), and the walk carries on after the drip. Pixels that fail the filter
+// are left alone.
 //
 // Pixels are handled as packed 32-bit ints (one read/write per pixel instead of
 // four), and each drip is a tight strided fill.
 
-/** What the controls choose. Lengths are fractions of the image height, so a
- *  setting looks the same at any image size (the preview and the GIF differ). */
+export type Direction = 'up' | 'down' | 'left' | 'right' | 'up-left' | 'up-right' | 'down-left' | 'down-right';
+
+export const DIRECTIONS: readonly Direction[] = [
+  'up-left', 'up', 'up-right', 'left', 'right', 'down-left', 'down', 'down-right',
+];
+
+/** The step, in pixels, that each direction moves: [dx, dy], y downwards. */
+export function directionStep(d: Direction = 'down'): [number, number] {
+  const dx = d.endsWith('left') ? -1 : d.endsWith('right') ? 1 : 0;
+  const dy = d.startsWith('up') ? -1 : d.startsWith('down') ? 1 : 0;
+  return [dx, dy];
+}
+
+/** What the controls choose. Lengths are fractions of the picture's size along
+ *  the melt direction, so a setting looks the same at any size (the preview and
+ *  the GIF differ). */
 export interface MeltSettings {
-  /** Shortest and longest drip, as a fraction of the image height (0..1). */
+  /** Shortest and longest drip, as a fraction of the picture's length in the
+   *  melt direction (height for up/down, width for left/right, the shorter side
+   *  for diagonals), 0..1. */
   drip: [number, number];
   /** Hue in degrees, 0..360. If from > to, the range wraps through red (e.g. 330..30). */
   hue: [number, number];
@@ -19,6 +37,8 @@ export interface MeltSettings {
   sat: [number, number];
   /** Brightness (HSV value) in percent, 0..100. */
   val: [number, number];
+  /** Which way pixels run. Down if left out. */
+  direction?: Direction;
 }
 
 export const DEFAULT_SETTINGS: MeltSettings = {
@@ -26,6 +46,7 @@ export const DEFAULT_SETTINGS: MeltSettings = {
   hue: [0, 360],
   sat: [0, 100],
   val: [0, 100],
+  direction: 'down',
 };
 
 /** Tests a pixel packed as 0xAABBGGRR (a little-endian Uint32 view of RGBA bytes). */
@@ -91,16 +112,18 @@ export function makeRandom(seed = (Math.random() * 2 ** 32) >>> 0): () => number
   };
 }
 
-/** Drip lengths in pixels for an image `height` tall. */
-export function dripPixels(s: MeltSettings, height: number): [number, number] {
-  const a = Math.round(Math.min(s.drip[0], s.drip[1]) * height);
-  const b = Math.round(Math.max(s.drip[0], s.drip[1]) * height);
+/** Drip lengths in pixels for a `width` × `height` picture. */
+export function dripPixels(s: MeltSettings, width: number, height: number): [number, number] {
+  const [dx, dy] = directionStep(s.direction);
+  const extent = dx === 0 ? height : dy === 0 ? width : Math.min(width, height);
+  const a = Math.round(Math.min(s.drip[0], s.drip[1]) * extent);
+  const b = Math.round(Math.max(s.drip[0], s.drip[1]) * extent);
   return [a, b];
 }
 
 /**
- * Melts `px` (width × height pixels, 0xAABBGGRR) downwards once, in place.
- * Wrap an ImageData as `new Uint32Array(imageData.data.buffer)`.
+ * Melts `px` (width × height pixels, 0xAABBGGRR) once, in place, in
+ * `settings.direction`. Wrap an ImageData as `new Uint32Array(imageData.data.buffer)`.
  */
 export function melt(
   px: Uint32Array,
@@ -110,24 +133,45 @@ export function melt(
   random: () => number = Math.random,
   filter: PixelFilter | null = compileFilter(settings),
 ): void {
-  const [lo, hi] = dripPixels(settings, height);
+  const [lo, hi] = dripPixels(settings, width, height);
   if (hi === 0) return;
   const span = hi - lo + 1;
-  const end = width * height;
-  for (let x = 0; x < width; x++) {
-    let i = x;
-    while (i < end) {
+  const [dx, dy] = directionStep(settings.direction);
+  const step = dy * width + dx;
+
+  // One line, starting at (x, y), until it leaves the picture.
+  const line = (x: number, y: number) => {
+    const nx = dx > 0 ? width - x : dx < 0 ? x + 1 : Infinity;
+    const ny = dy > 0 ? height - y : dy < 0 ? y + 1 : Infinity;
+    const n = Math.min(nx, ny); // pixels on this line
+    let i = y * width + x;
+    let t = 0;
+    while (t < n) {
       const p = px[i]!;
       if (filter !== null && !filter(p)) {
-        i += width;
+        i += step;
+        t++;
         continue;
       }
-      // Drag p over the k pixels below it; the next sample is the one after.
-      const k = lo + ((random() * span) | 0);
-      const stop = Math.min(end, i + (k + 1) * width);
-      for (let j = i + width; j < stop; j += width) px[j] = p;
-      i = stop;
+      // Drag p over the k pixels after it; the next sample is the one after that.
+      const k = Math.min(lo + ((random() * span) | 0), n - t - 1);
+      for (let j = i + step, m = 0; m < k; m++, j += step) px[j] = p;
+      i += (k + 1) * step;
+      t += k + 1;
     }
+  };
+
+  // Lines start wherever the pixel before them would be off the picture: the
+  // edge the melt flows away from (a row, a column, or for diagonals both).
+  if (dy !== 0) {
+    const y0 = dy > 0 ? 0 : height - 1;
+    for (let x = 0; x < width; x++) line(x, y0);
+  }
+  if (dx !== 0) {
+    const x0 = dx > 0 ? 0 : width - 1;
+    // Skip the corner row already started above.
+    const [from, to] = dy > 0 ? [1, height] : dy < 0 ? [0, height - 1] : [0, height];
+    for (let y = from; y < to; y++) line(x0, y);
   }
 }
 
