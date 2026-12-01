@@ -173,3 +173,19 @@ test('recipes from JSON', () => {
   assert.equal(parseRecipe('[1,2]'), null);
   assert.equal(parseRecipe('null'), null);
 });
+
+test('smart recipes: settings from the picture, then seeded steps', () => {
+  const w = 80, h = 60;
+  const recipe = { steps: 3, seed: 31337, smart: true, maxSize: 1600 };
+  const a = image(w, h), b = image(w, h);
+  const ra = meltPixels(a, w, h, recipe);
+  meltPixels(b, w, h, { ...recipe });
+  assert.deepEqual(a, b);
+  // By hand: smart settings from the unmelted picture, then the steps on makeRandom(seed).
+  const c = image(w, h);
+  const { settings, reason } = smartSettings(c, w, h);
+  const random = makeRandom(31337);
+  for (let i = 0; i < 3; i++) melt(c, w, h, settings, random);
+  assert.deepEqual(c, a);
+  assert.deepEqual(ra, { settings, reason });
+});
